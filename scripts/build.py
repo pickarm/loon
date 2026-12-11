@@ -308,6 +308,23 @@ def validate_expectations(built):
     return errors
 
 
+def should_skip_drop_check(previous_generated_at: str, item: dict) -> bool:
+    """Allow one-time drop transition when an upstream baseline predates a documented reset."""
+    reset_before = str(item.get("baseline_reset_before", "") or "").strip()
+    if not previous_generated_at or not reset_before:
+        return False
+    try:
+        prev_dt = datetime.fromisoformat(previous_generated_at.replace("Z", "+00:00"))
+        reset_dt = datetime.fromisoformat(reset_before.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if prev_dt.tzinfo is None:
+        prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+    if reset_dt.tzinfo is None:
+        reset_dt = reset_dt.replace(tzinfo=timezone.utc)
+    return prev_dt < reset_dt
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--refresh", action="store_true", help="compatibility flag; Raw sources are always refreshed")
@@ -362,12 +379,14 @@ def main() -> int:
         built[path] = rules
     built.setdefault("Proxy/Global.list", set()).update(read_override("proxy.list"))
 
-    previous = {}
+    previous, previous_generated_at = {}, ""
     if PREVIOUS_REPORT.exists():
         try:
-            previous = json.loads(PREVIOUS_REPORT.read_text(encoding="utf-8")).get("rulesets", {})
+            previous_doc = json.loads(PREVIOUS_REPORT.read_text(encoding="utf-8"))
+            previous = previous_doc.get("rulesets", {})
+            previous_generated_at = str(previous_doc.get("generated_at", "") or "").strip()
         except Exception:
-            previous = {}
+            previous, previous_generated_at = {}, ""
 
     errors = []
     for path, rules in built.items():
@@ -377,7 +396,14 @@ def main() -> int:
             errors.append(f"{path}: {count} rules < min_rules {minimum}")
         old = int(previous.get(path, {}).get("count", 0) or 0)
         if old >= 50 and count < old * (1 - args.max_drop):
-            errors.append(f"{path}: suspicious drop {old} -> {count}")
+            if should_skip_drop_check(previous_generated_at, item):
+                print(
+                    f"[validate] {path}: baseline reset transition "
+                    f"({old} -> {count}, prev={previous_generated_at})",
+                    flush=True,
+                )
+            else:
+                errors.append(f"{path}: suspicious drop {old} -> {count}")
 
     errors += validate_expectations(built)
     if errors:
