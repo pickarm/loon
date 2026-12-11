@@ -207,6 +207,14 @@ CI 运行 `tests/test_shared_cdn_guard.py`，并在生成阶段检查通用 CDN 
 
 **升级方式：只刷新 Loon 的「🤖 AI平台」Remote Rule**（若 jsDelivr 分支缓存未更新，可把这一条规则地址换成 Raw 形式）。**不要重新导入整份 `Loon-CN.conf`**，否则可能再次覆盖私人节点订阅。Loon 日志若显示更早的本地规则/插件命中，需单独排查优先级。
 
+## iOS Muse 分流补充
+
+为避免 Meta Muse iOS 客户端与云端虚拟机连接分离或部分域名漏命中，`override/muse.list` 收录了 Muse 核心域名、云端虚拟机后缀（`muse.ai`、`museai.com`、`metaaivm.com`、`meta.ai`、`ecto1.ai`、`ecto1usercontent.com` 等）以及鉴权、Graph API、实时语音与 OHTTP 隐私中继端点（`auth.meta.com`、`meta.graph.meta.com`、`meta-ohttp-config-prod.fastly-edge.com`、`meta-ohttp-relay-prod.fastly-edge.com`、`meta.privacy-gateway.cloudflare.com`、`meta.hpke-keys.privacy-gateway.cloudflare.com`、`ohttp-gateway.atmeta.com` 等 16 个精确主机）。
+
+生成器在 CN Guard 之后将 Muse 覆盖注入细粒度 `AI/AI.list` 和发布版 `Bundles/AI.list`，使相关请求统一归入 `🤖 AI平台`；同时不把 `facebook.com`、`fbcdn.net`、`meta.com`、`cloudflare.com`、`fastly-edge.com` 等宽泛根域整站改走 AI 策略，以免影响其他普通业务。
+
+**升级方式：只刷新 Loon 的远程规则资源（不要重新导入整份 `Loon-CN.conf`）**，并在 `🤖 AI平台` 策略组选中 Muse 官方支持地区的稳定节点。
+
 ## 广告规则
 
 **不生成独立广告规则集，也没有广告拦截策略组。**
@@ -287,4 +295,3 @@ python scripts/build.py --refresh
 生成内容位于 `rules/`、`config/` 和 `build/report.json`。
 
 生成规则仍受各上游项目自身许可与版权约束。本仓库不会把用户私人订阅、证书或口令写入公共文件。
-
