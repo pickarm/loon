@@ -1,0 +1,34 @@
+# Meta Muse iOS 专属 AI 分流覆盖规则
+# 来源：Meta Muse 官方 SDK 与客户端抓包实测。
+# 仅收录 Muse 专属后缀与精确主机，避免整站代理 facebook.com / fbcdn.net / meta.com / cloudflare.com / fastly-edge.com。
+
+# Muse 核心域名、云端虚拟机（Hatch）、用户内容与专属子域
+DOMAIN-SUFFIX,muse.ai
+DOMAIN-SUFFIX,museai.com
+DOMAIN-SUFFIX,meta.ai
+DOMAIN-SUFFIX,metaaivm.com
+DOMAIN-SUFFIX,metaaiusercontent.com
+DOMAIN-SUFFIX,ecto1.ai
+DOMAIN-SUFFIX,ecto1usercontent.com
+DOMAIN-SUFFIX,ai.meta.com
+DOMAIN-SUFFIX,aidemos.meta.com
+DOMAIN-SUFFIX,customer.prod.willow606.com
+DOMAIN-SUFFIX,meta-agents-apps.workers.dev
+
+# Muse 实时节点、登录鉴权、Graph API、静态资源与 OHTTP 隐私中继（精确主机）
+DOMAIN,node.hatch.one
+DOMAIN,auth.meta.com
+DOMAIN,accountscenter.meta.com
+DOMAIN,ar-genai.graph.meta.com
+DOMAIN,imagine.meta.com
+DOMAIN,meta.graph.meta.com
+DOMAIN,genai-hatch-realtime.facebook.com
+DOMAIN,meta-ai-realtime.facebook.com
+DOMAIN,shortwave.facebook.com
+DOMAIN,connect.facebook.net
+DOMAIN,nest-static.fbcdn.net
+DOMAIN,meta-ohttp-config-prod.fastly-edge.com
+DOMAIN,meta-ohttp-relay-prod.fastly-edge.com
+DOMAIN,meta.hpke-keys.privacy-gateway.cloudflare.com
+DOMAIN,meta.privacy-gateway.cloudflare.com
+DOMAIN,ohttp-gateway.atmeta.com
