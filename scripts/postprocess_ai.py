@@ -7,8 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OPENAI_OVERRIDE = ROOT / "override" / "ai.list"
 GEMINI_OVERRIDE = ROOT / "override" / "gemini.list"
+MUSE_OVERRIDE = ROOT / "override" / "muse.list"
 OPENAI_TARGET = ROOT / "rules" / "AI" / "OpenAI.list"
 GEMINI_TARGET = ROOT / "rules" / "AI" / "Gemini.list"
+AI_TARGET = ROOT / "rules" / "AI" / "AI.list"
 AI_BUNDLE = ROOT / "rules" / "Bundles" / "AI.list"
 REPORT = ROOT / "build" / "report.json"
 
@@ -95,29 +97,35 @@ def update_report(changes: dict[str, int]) -> None:
 def main() -> None:
     openai_extra = active_rules(OPENAI_OVERRIDE)
     gemini_extra = active_rules(GEMINI_OVERRIDE)
-    if not openai_extra or not gemini_extra:
-        raise RuntimeError("AI/Gemini overrides must not be empty")
+    muse_extra = active_rules(MUSE_OVERRIDE)
+    if not openai_extra or not gemini_extra or not muse_extra:
+        raise RuntimeError("AI/Gemini/Muse overrides must not be empty")
 
     changes: dict[str, int] = {}
     for target, extra, label in (
         (OPENAI_TARGET, openai_extra, "ai"),
         (GEMINI_TARGET, gemini_extra, "gemini"),
+        (AI_TARGET, muse_extra, "muse"),
     ):
         before, after = inject(target, extra, label)
         print(f"[ai-postprocess] {target.relative_to(ROOT)}: {before} -> {after}")
         changes[f"AI/{target.name}"] = after
 
-    # Preserve all OpenAI + Gemini overrides in the same published AI bundle.
+    # Preserve all OpenAI + Gemini + Muse overrides in the same published AI bundle.
     # The generated config subscribes to this bundle BEFORE the generic DIRECT
     # one, so these exact hosts win even if DIRECT also contains them.
-    for extra, label in ((openai_extra, "ai"), (gemini_extra, "gemini")):
+    for extra, label in (
+        (openai_extra, "ai"),
+        (gemini_extra, "gemini"),
+        (muse_extra, "muse"),
+    ):
         before, after = inject(AI_BUNDLE, extra, label)
         print(f"[ai-postprocess] {AI_BUNDLE.relative_to(ROOT)} [{label}]: {before} -> {after}")
 
     update_report(changes)
 
     ai_bundle = active_rules(AI_BUNDLE)
-    missing = sorted((openai_extra | gemini_extra) - ai_bundle)
+    missing = sorted((openai_extra | gemini_extra | muse_extra) - ai_bundle)
     if missing:
         raise RuntimeError("AI bundle missing overrides: " + ", ".join(missing))
 
@@ -166,6 +174,40 @@ def main() -> None:
         raise RuntimeError("Gemini exact-host override list is incomplete or unexpectedly broad")
     if not gemini_extra.issubset(active_rules(GEMINI_TARGET)):
         raise RuntimeError("Gemini fine-grained list missing exact-host overrides")
+
+    forbidden_muse = {
+        "DOMAIN-SUFFIX,facebook.com",
+        "DOMAIN-SUFFIX,fbcdn.net",
+        "DOMAIN-SUFFIX,meta.com",
+        "DOMAIN-SUFFIX,cloudflare.com",
+        "DOMAIN-SUFFIX,fastly-edge.com",
+        "DOMAIN-KEYWORD,meta",
+        "DOMAIN-KEYWORD,facebook",
+    }
+    leaked_muse = sorted(muse_extra & forbidden_muse)
+    if leaked_muse:
+        raise RuntimeError(
+            "Muse override must not contain broad non-AI suffixes/keywords: "
+            + ", ".join(leaked_muse)
+        )
+    required_muse = {
+        "DOMAIN-SUFFIX,muse.ai",
+        "DOMAIN-SUFFIX,museai.com",
+        "DOMAIN-SUFFIX,metaaivm.com",
+        "DOMAIN-SUFFIX,meta.ai",
+        "DOMAIN-SUFFIX,ecto1.ai",
+        "DOMAIN-SUFFIX,ecto1usercontent.com",
+        "DOMAIN,auth.meta.com",
+        "DOMAIN,meta.graph.meta.com",
+        "DOMAIN,meta-ohttp-config-prod.fastly-edge.com",
+        "DOMAIN,meta-ohttp-relay-prod.fastly-edge.com",
+        "DOMAIN,meta.privacy-gateway.cloudflare.com",
+        "DOMAIN,ohttp-gateway.atmeta.com",
+    }
+    if not required_muse.issubset(active_rules(AI_TARGET)):
+        raise RuntimeError("AI/AI.list missing required Muse rules")
+    if not required_muse.issubset(ai_bundle):
+        raise RuntimeError("Bundles/AI.list missing required Muse rules")
 
     template = (ROOT / "templates" / "Loon.conf.tpl").read_text(encoding="utf-8")
     remote_rules = template.split("[Remote Rule]", 1)[1].split("[Host]", 1)[0]
