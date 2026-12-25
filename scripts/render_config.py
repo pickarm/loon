@@ -173,6 +173,7 @@ def group_line(name: str) -> str | None:
 def validate_template_policy_groups() -> None:
     expected = [
         "♻️ 全局优选",
+        "⚡ 自动测速",
         "🌐 国外网站",
         "🤖 AI平台",
         "📲 电报消息",
@@ -196,11 +197,21 @@ def validate_template_policy_groups() -> None:
             + ", ".join(actual)
         )
 
-    auto = group_line("♻️ 全局优选")
-    if auto is None or not auto.startswith("url-test,全球节点"):
-        raise ValueError("♻️ 全局优选 must be the single global url-test over 全球节点")
+    global_group = group_line("♻️ 全局优选")
+    if global_group != "select,⚡ 自动测速,全球节点":
+        raise ValueError("♻️ 全局优选 must be select,⚡ 自动测速,全球节点")
 
-    for policy in expected[1:]:
+    auto = group_line("⚡ 自动测速")
+    if auto is None or not auto.startswith("url-test,全球节点,"):
+        raise ValueError("⚡ 自动测速 must be the single global url-test over 全球节点")
+    url_test_groups = re.findall(r"(?m)^([^#\n=]+?)\s*=\s*url-test,", group_block)
+    if url_test_groups != ["⚡ 自动测速"]:
+        raise ValueError(
+            "template must define only ⚡ 自动测速 as url-test; got "
+            + ", ".join(url_test_groups)
+        )
+
+    for policy in expected[2:]:
         line = group_line(policy) or ""
         if not line.startswith("select,"):
             raise ValueError(f"{policy} must be a select group")

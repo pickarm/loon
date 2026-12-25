@@ -229,6 +229,14 @@ class NoResolveAndBundleOrderingTests(unittest.TestCase):
         ):
             self.assertIsNone(pattern.search(noise_name), f"should filter noise node: {noise_name}")
 
+    def test_global_select_supports_auto_and_manual_nodes(self):
+        rc.validate_template_policy_groups()
+        self.assertEqual(rc.group_line("♻️ 全局优选"), "select,⚡ 自动测速,全球节点")
+        auto_line = rc.group_line("⚡ 自动测速")
+        self.assertIsNotNone(auto_line)
+        self.assertTrue(auto_line.startswith("url-test,全球节点,"))
+        self.assertNotIn("hidden", auto_line)
+
     def test_build_bundles_splits_china_ip_merges_streaming_and_writes_stubs(self):
         with tempfile.TemporaryDirectory() as tmp:
             rule_dir = Path(tmp) / "rules"

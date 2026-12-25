@@ -40,8 +40,10 @@ bypass-tun = 10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,1
 全球节点 = NameRegex,FilterKey="(?i)^(?!.*(群|邀请|返利|官网|客服|网址|订阅|流量|到期|机场|过期|已用|通知|国内|频道|教程|更新|作者|邮箱|expire|traffic|channel|panel|author)).*$"
 
 [Proxy Group]
-# 只有一个自动测速组。
-♻️ 全局优选 = url-test,全球节点,url=http://www.gstatic.com/generate_204,interval=300,tolerance=50
+# 全局总入口：既可选 ⚡ 自动测速 自动择优，也可直接展开 全球节点 手选任意固定节点。
+♻️ 全局优选 = select,⚡ 自动测速,全球节点
+# 唯一的底层自动测速组（保持可见，便于查看当前自动选中的节点与延迟）。
+⚡ 自动测速 = url-test,全球节点,url=http://www.gstatic.com/generate_204,interval=300,tolerance=50
 
 # 业务组全部可以直接展开 全球节点 里的明细节点进行手动选择。
 🌐 国外网站 = select,♻️ 全局优选,全球节点,DIRECT

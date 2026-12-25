@@ -100,10 +100,11 @@ VPS 不需要开放额外 UDP **入站**端口；VLESS 外层仍走 TCP。服务
 
 ## 策略结构
 
-### 1. 发布配置只保留 6 个可见策略组
+### 1. 发布配置只保留 7 个可见策略组
 
 ```text
 ♻️ 全局优选
+⚡ 自动测速
 🌐 国外网站
 🤖 AI平台
 📲 电报消息
@@ -142,13 +143,14 @@ YouTube / Netflix / 国外媒体的独立策略组
 
 `🌐 国外网站 / 📲 电报消息 / 🎬 流媒体 / 💳 金融平台` 同样如此。
 
-### 3. 只有一个自动优选
+### 3. 全局总控二合一 + 唯一自动测速组
 
 ```text
-♻️ 全局优选 = url-test,全球节点,...
+♻️ 全局优选 = select,⚡ 自动测速,全球节点
+⚡ 自动测速 = url-test,全球节点,url=http://www.gstatic.com/generate_204,interval=300,tolerance=50
 ```
 
-不会再生成任何国家/地区专属 `url-test`，所以不会出现没有节点却显示 `N/A / Failed` 的国家策略组。
+在 `♻️ 全局优选` 中选 `⚡ 自动测速` 即为自动测速择优，直接点选下面的具体节点即可让所有跟随它的业务组一起手动切换。`⚡ 自动测速` 保持可见，方便查看当前自动选中的节点和延迟。不会再生成任何国家/地区专属 `url-test`，所以不会出现没有节点却显示 `N/A / Failed` 的国家策略组。
 
 ### 4. 国家目录保留，但不渲染到 Loon
 
@@ -266,7 +268,7 @@ rules/
 - 关键域名有语义测试。
 - `AND / OR / NOT` 逻辑规则会原样保留；发现未知规则类型时构建直接失败，不再静默丢规则。
 - ChatGPT 的 Azure WebPubSub / Azure Front Door 动态后端规则有独立语义校验。
-- 发布配置强制只能存在 6 个可见策略组、1 个 `url-test` 和 1 个 `全球节点` Remote Filter，并禁止显式 `FINAL`；任何地区手动/地区时延策略或空国家 Filter 都会让构建失败。
+- 发布配置强制只能存在 7 个可见策略组（全局总控 `♻️ 全局优选` + 唯一测速组 `⚡ 自动测速` + 5 个业务组）、1 个 `url-test` 和 1 个 `全球节点` Remote Filter，并禁止显式 `FINAL`；任何地区手动/地区时延策略或空国家 Filter 都会让构建失败。
 - 构建阶段自动清洗 Loon 3.5.5+ 不兼容语法：跳过上游 `RULE-SET` 引用、将误标为 `IP-CIDR` 的 IPv6 网段自动纠正为 `IP-CIDR6` 并规整为标准网络地址（去除主机位，`strict=True` 校验）、校验 `IP-ASN` 必须为纯数字、仅在 `URL-REGEX` / `USER-AGENT` 值包含英文逗号或首尾空白时包裹双引号（避免无谓加引号）、规范化 `AND / OR / NOT` 逻辑规则内引号外多余空格；同时除 `China/ChinaIP.list` 外，其余规则集的 `IP-CIDR / IP-CIDR6 / IP-ASN` 均强制追加 `no-resolve`。
 - 个人规则按“精确优先于宽泛”排序（`reject → direct → ai → telegram → finance → media → proxy → auto`），防止通用 `个人代理` 规则抢走精细分组流量；所有发布配置已彻底移除 jsDelivr 与第三方镜像缓存，统一直连 `raw.githubusercontent.com`。
 - `Bundles/ChinaIP.list`（`🇨🇳 中国IP`）已从 `Bundles/Direct.list` 拆分出来，固定排在 `Bundles/Blacklist.list` 与 `Bundles/Fallback.list` 之后（位于 `personal/loon-geoip.list` 之前），避免在到达代理规则前触发本地 DNS 解析。
