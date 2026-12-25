@@ -14,18 +14,19 @@ SHARED_CDN_ROOTS = frozenset(
     json.loads((ROOT / "sources" / "shared_cdn_roots.json").read_text(encoding="utf-8"))["roots"]
 )
 
+DIRECT_GITHUB_RULES_BASE = "https://raw.githubusercontent.com/pickarm/loon/release/rules"
 FLAVORS = {
     "Loon.conf": {
-        "rules_base": "https://raw.githubusercontent.com/pickarm/loon/release/rules",
+        "rules_base": DIRECT_GITHUB_RULES_BASE,
         "github_mode": "raw",
     },
     "Loon-CN.conf": {
-        "rules_base": "https://cdn.jsdelivr.net/gh/pickarm/loon@release/rules",
-        "github_mode": "jsdelivr",
+        "rules_base": DIRECT_GITHUB_RULES_BASE,
+        "github_mode": "raw",
     },
     "Loon-Proxy.conf": {
-        "rules_base": "https://githubproxy.cc/https://raw.githubusercontent.com/pickarm/loon/release/rules",
-        "github_mode": "proxy",
+        "rules_base": DIRECT_GITHUB_RULES_BASE,
+        "github_mode": "raw",
     },
 }
 
@@ -118,6 +119,7 @@ RULE_TYPE_ORDER = {
     "URL-REGEX": 7,
     "PROTOCOL": 8,
     "DST-PORT": 9,
+    "DEST-PORT": 9,
     "SRC-PORT": 10,
     "SRC-IP": 11,
     "IP-ASN": 12,
@@ -247,6 +249,32 @@ def validate_template_policy_groups() -> None:
             + " | ".join(active_remote_proxy_lines)
         )
 
+    remote_rule_match = re.search(r"(?ms)^\[Remote Rule\]\s*$\n(.*?)^\[Host\]\s*$", TEMPLATE)
+    if not remote_rule_match:
+        raise ValueError("Loon template is missing Remote Rule block")
+    remote_rule_block = remote_rule_match.group(1)
+    personal_order = [
+        "/personal/loon/reject.list",
+        "/personal/loon/direct.list",
+        "/personal/loon/ai.list",
+        "/personal/loon/telegram.list",
+        "/personal/loon/finance.list",
+        "/personal/loon/media.list",
+    ]
+    generic_markers = ["/personal/loon/proxy.list", "/personal/loon/auto.list"]
+    positions: dict[str, int] = {}
+    for marker in personal_order + generic_markers:
+        pos = remote_rule_block.find(marker)
+        if pos < 0:
+            raise ValueError(f"Loon template Remote Rule missing personal list {marker}")
+        positions[marker] = pos
+    earliest_generic = min(positions[m] for m in generic_markers)
+    for marker in personal_order:
+        if positions[marker] >= earliest_generic:
+            raise ValueError(
+                f"personal rule {marker} must appear before generic proxy/auto rules"
+            )
+
     validate_bundle_specs()
 
 
@@ -266,6 +294,26 @@ def split_rule(rule: str) -> tuple[str, str]:
     return typ, value
 
 
+def canonical_non_domain_rule(rule: str) -> str:
+    if "," not in rule:
+        return rule
+    raw_type, rest = rule.split(",", 1)
+    typ_u = raw_type.strip().upper()
+    if typ_u in {"IP-CIDR", "IP-CIDR6"}:
+        target = rest.split(",", 1)[0].strip()
+        try:
+            net = ipaddress.ip_network(target, strict=False)
+            target = str(net)
+            typ_u = "IP-CIDR6" if net.version == 6 else "IP-CIDR"
+        except ValueError:
+            pass
+        return f"{typ_u},{target}"
+    if typ_u == "IP-ASN":
+        target = rest.split(",", 1)[0].strip()
+        return f"{typ_u},{target}"
+    return rule
+
+
 def coverage_index(rules: set[str]) -> tuple[set[str], set[str], set[str]]:
     exact: set[str] = set()
     suffix: set[str] = set()
@@ -277,7 +325,7 @@ def coverage_index(rules: set[str]) -> tuple[set[str], set[str], set[str]]:
         elif typ == "DOMAIN-SUFFIX":
             suffix.add(value)
         else:
-            other.add(rule)
+            other.add(canonical_non_domain_rule(rule))
     return exact, suffix, other
 
 
@@ -292,7 +340,7 @@ def covered_by(rule: str, index: tuple[set[str], set[str], set[str]]) -> bool:
     if typ == "DOMAIN-SUFFIX":
         labels = value.split(".")
         return any(".".join(labels[i:]) in suffixes for i in range(len(labels)))
-    return rule in other
+    return canonical_non_domain_rule(rule) in other
 
 
 def blanket_shared_cdn_rule(rule: str) -> bool:
@@ -346,15 +394,18 @@ def validate_bundle_rules(spec: dict, rules: set[str]) -> None:
         if rtype == "RULE-SET":
             raise ValueError(f"{spec['path']}: unsupported RULE-SET entry {rule!r}")
         if rtype in {"URL-REGEX", "USER-AGENT"}:
-            if not (len(rest) >= 2 and rest[0] == '"' and rest[-1] == '"'):
-                raise ValueError(f"{spec['path']}: unquoted {rtype} rule {rule!r}")
+            quoted = len(rest) >= 2 and rest[0] == '"' and rest[-1] == '"'
+            if not rest or (not quoted and ("," in rest or rest.startswith('"') or rest.endswith('"'))):
+                raise ValueError(f"{spec['path']}: malformed {rtype} rule {rule!r}")
+            if quoted and "," not in rest[1:-1] and rest[1:-1] == rest[1:-1].strip():
+                raise ValueError(f"{spec['path']}: unnecessary quotes in {rtype} rule {rule!r}")
         elif rtype in {"AND", "OR", "NOT"}:
             if rest != normalize_logical_expr(rest):
                 raise ValueError(f"{spec['path']}: unnormalized logical rule {rule!r}")
         elif rtype in {"IP-CIDR", "IP-CIDR6"}:
             parts = rest.split(",")
             try:
-                net = ipaddress.ip_network(parts[0], strict=False)
+                net = ipaddress.ip_network(parts[0], strict=True)
             except ValueError as exc:
                 raise ValueError(f"{spec['path']}: invalid {rtype} rule {rule!r}") from exc
             expected_type = "IP-CIDR6" if net.version == 6 else "IP-CIDR"
@@ -363,11 +414,40 @@ def validate_bundle_rules(spec: dict, rules: set[str]) -> None:
             if not is_china_ip and not rule.endswith(",no-resolve"):
                 raise ValueError(f"{spec['path']}: IP rule missing no-resolve: {rule!r}")
         elif rtype == "IP-ASN":
+            parts = rest.split(",")
+            if not parts[0].isdigit():
+                raise ValueError(f"{spec['path']}: invalid IP-ASN value: {rule!r}")
             if not is_china_ip and not rule.endswith(",no-resolve"):
                 raise ValueError(f"{spec['path']}: IP-ASN rule missing no-resolve: {rule!r}")
 
 
 def build_bundles() -> list[dict]:
+    remote_rule_match = re.search(r"(?ms)^\[Remote Rule\]\s*$\n(.*?)^\[Host\]\s*$", TEMPLATE)
+    if not remote_rule_match:
+        raise ValueError("Loon template is missing Remote Rule block")
+    remote_rule_block = remote_rule_match.group(1)
+    personal_order = [
+        "/personal/loon/reject.list",
+        "/personal/loon/direct.list",
+        "/personal/loon/ai.list",
+        "/personal/loon/telegram.list",
+        "/personal/loon/finance.list",
+        "/personal/loon/media.list",
+    ]
+    generic_markers = ["/personal/loon/proxy.list", "/personal/loon/auto.list"]
+    positions: dict[str, int] = {}
+    for marker in personal_order + generic_markers:
+        pos = remote_rule_block.find(marker)
+        if pos < 0:
+            raise ValueError(f"Loon template Remote Rule missing personal list {marker}")
+        positions[marker] = pos
+    earliest_generic = min(positions[m] for m in generic_markers)
+    for marker in personal_order:
+        if positions[marker] >= earliest_generic:
+            raise ValueError(
+                f"personal rule {marker} must appear before generic proxy/auto rules"
+            )
+
     validate_bundle_specs()
     grouped: dict[str, set[str]] = {
         policy: set() for policy in ALLOWED_OUTPUT_POLICIES
@@ -553,6 +633,14 @@ def main() -> None:
         )
         text = text.replace("{{CONFIG_VARIANT}}", filename)
         text = rewrite_github_raw(text, flavor["github_mode"])
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("#", ";", "//")):
+                continue
+            if "cdn.jsdelivr.net" in stripped or "githubproxy.cc" in stripped:
+                raise ValueError(
+                    f"{filename}:{line_no}: cached CDN/mirror URL is forbidden: {stripped}"
+                )
         (out_dir / filename).write_text(text, encoding="utf-8")
 
 

@@ -264,7 +264,9 @@ def normalize_rule(line: str, fmt: str = "rule", force_no_resolve: bool = False)
             raw_value = raw_value[1:-1]
         if not raw_value:
             return None
-        return f'{rtype},"{raw_value}"'
+        if "," in raw_value or raw_value != raw_value.strip():
+            return f'{rtype},"{raw_value}"'
+        return f"{rtype},{raw_value}"
 
     value = (
         clean_domain(raw_value)
@@ -279,8 +281,9 @@ def normalize_rule(line: str, fmt: str = "rule", force_no_resolve: bool = False)
         except ValueError as exc:
             raise ValueError(f"invalid {rtype} network: {line}") from exc
         rtype = "IP-CIDR6" if net.version == 6 else "IP-CIDR"
-        if "/" not in value:
-            value = str(net)
+        value = str(net)
+    elif rtype == "IP-ASN" and not value.isdigit():
+        raise ValueError(f"invalid IP-ASN value: {line}")
     out = f"{rtype},{value}"
     if rtype in IP_RULE_TYPES and (
         force_no_resolve or any(p.lower() == "no-resolve" for p in parts[2:])

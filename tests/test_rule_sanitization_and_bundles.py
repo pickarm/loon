@@ -35,24 +35,46 @@ class RuleSanitizationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.normalize_rule("IP-CIDR,not-a-cidr/24")
 
-    def test_url_regex_is_quoted_without_double_quoting(self):
+    def test_non_canonical_cidr_is_normalized_to_network_address(self):
+        self.assertEqual(
+            build.normalize_rule("IP-CIDR,205.164.56.29/24,no-resolve"),
+            "IP-CIDR,205.164.56.0/24,no-resolve",
+        )
+        self.assertEqual(
+            build.normalize_rule("IP-CIDR6,2400:3200:1500::169/32,no-resolve"),
+            "IP-CIDR6,2400:3200::/32,no-resolve",
+        )
+
+    def test_invalid_ip_asn_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            build.normalize_rule("IP-ASN,abc")
+
+    def test_url_regex_quotes_only_when_needed(self):
         self.assertEqual(
             build.normalize_rule(r"URL-REGEX,assets\d+\.xboxlive\.(com|cn)"),
-            r'URL-REGEX,"assets\d+\.xboxlive\.(com|cn)"',
+            r"URL-REGEX,assets\d+\.xboxlive\.(com|cn)",
+        )
+        self.assertEqual(
+            build.normalize_rule(r'URL-REGEX,"assets\d+\.xboxlive\.(com|cn)"'),
+            r"URL-REGEX,assets\d+\.xboxlive\.(com|cn)",
         )
         self.assertEqual(
             build.normalize_rule(r'URL-REGEX,"^https://a\.com/x{1,3}",PROXY'),
             r'URL-REGEX,"^https://a\.com/x{1,3}"',
         )
 
-    def test_user_agent_is_quoted_without_double_quoting(self):
+    def test_user_agent_quotes_only_when_needed(self):
         self.assertEqual(
             build.normalize_rule("USER-AGENT,AppleNews*"),
-            'USER-AGENT,"AppleNews*"',
+            "USER-AGENT,AppleNews*",
         )
         self.assertEqual(
             build.normalize_rule('USER-AGENT,"Apple*"'),
-            'USER-AGENT,"Apple*"',
+            "USER-AGENT,Apple*",
+        )
+        self.assertEqual(
+            build.normalize_rule('USER-AGENT,"Foo,Bar*"'),
+            'USER-AGENT,"Foo,Bar*"',
         )
 
     def test_logical_rule_strips_spaces_outside_quotes(self):
@@ -123,17 +145,45 @@ class NoResolveAndBundleOrderingTests(unittest.TestCase):
             {"RULE-SET,https://example.com/a.list"},
             {"IP-CIDR,2001:67c:4e8::/48,no-resolve"},
             {"IP-CIDR6,1.2.3.0/24,no-resolve"},
-            {r"URL-REGEX,assets\d+\.xboxlive\.(com|cn)"},
-            {"USER-AGENT,AppleNews*"},
+            {"IP-CIDR,205.164.56.29/24,no-resolve"},
+            {"IP-CIDR6,2400:3200:1500::169/32,no-resolve"},
+            {r'URL-REGEX,"assets\d+\.xboxlive\.(com|cn)"'},
+            {'USER-AGENT,"AppleNews*"'},
+            {"URL-REGEX,^https://a\\.com/x{1,3}"},
             {"AND,((DOMAIN-KEYWORD, foo), (DOMAIN-SUFFIX, bar.com))"},
             {"IP-CIDR,91.108.8.0/21"},
             {"IP-CIDR6,2001:67c:4e8::/48"},
             {"IP-ASN,62041"},
+            {"IP-ASN,abc,no-resolve"},
         ]
         for rules in invalid_cases:
             with self.subTest(rules=rules):
                 with self.assertRaises(ValueError):
                     rc.validate_bundle_rules(normal_spec, rules)
+
+    def test_all_flavors_use_direct_github_raw_without_cdn_or_mirror(self):
+        for name, flavor in rc.FLAVORS.items():
+            with self.subTest(flavor=name):
+                self.assertEqual(flavor["github_mode"], "raw")
+                self.assertTrue(flavor["rules_base"].startswith("https://raw.githubusercontent.com/"))
+                self.assertNotIn("cdn.jsdelivr.net", flavor["rules_base"])
+                self.assertNotIn("githubproxy.cc", flavor["rules_base"])
+
+    def test_template_personal_rule_order_and_validation(self):
+        rc.validate_template_policy_groups()
+        block = rc.TEMPLATE.split("[Remote Rule]", 1)[1].split("[Host]", 1)[0]
+        markers = [
+            "/personal/loon/reject.list",
+            "/personal/loon/direct.list",
+            "/personal/loon/ai.list",
+            "/personal/loon/telegram.list",
+            "/personal/loon/finance.list",
+            "/personal/loon/media.list",
+            "/personal/loon/proxy.list",
+            "/personal/loon/auto.list",
+        ]
+        positions = [block.index(m) for m in markers]
+        self.assertEqual(positions, sorted(positions))
 
     def test_build_bundles_splits_china_ip_merges_streaming_and_writes_stubs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -147,7 +197,7 @@ class NoResolveAndBundleOrderingTests(unittest.TestCase):
                 "Basic/LAN.list": "IP-CIDR,192.168.0.0/16,no-resolve\n",
                 "China/Direct.list": "DOMAIN-SUFFIX,baidu.com\n",
                 "China/ChinaIP.list": "IP-CIDR,1.1.8.0/24\nIP-CIDR6,2400:3200::/32\n",
-                "Blacklist/Blocked.list": "DOMAIN-SUFFIX,blocked.example\nIP-CIDR,1.1.8.0/24\n",
+                "Blacklist/Blocked.list": "DOMAIN-SUFFIX,blocked.example\nIP-CIDR,1.1.8.0/24,no-resolve\nIP-CIDR6,2400:3200::/32,no-resolve\n",
                 "Proxy/Global.list": "DOMAIN-SUFFIX,global.example\n",
             }
             cfg = {
