@@ -37,11 +37,11 @@ bypass-tun = 10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,1
 
 [Remote Filter]
 # 发布配置只保留一个全局节点筛选。国家目录保留在仓库数据中，不渲染为空地区对象。
-全球节点 = NameRegex, FilterKey = "^(?=.*(.))(?!.*((?i)群|邀请|返利|官网|客服|网址|订阅|流量|到期|机场|过期|已用|通知|国内|频道|教程|更新|作者|邮箱|(\b(USE|USED|TOTAL|EXPIRE|EMAIL|Panel|Channel|Author|Traffic)(\d+)?\b))).*$"
+全球节点 = NameRegex,FilterKey="(?i)^(?!.*(群|邀请|返利|官网|客服|网址|订阅|流量|到期|机场|过期|已用|通知|国内|频道|教程|更新|作者|邮箱|expire|traffic|channel|panel|author)).*$"
 
 [Proxy Group]
 # 只有一个自动测速组。
-♻️ 全局优选 = url-test,全球节点,url = http://www.gstatic.com/generate_204,interval = 300,tolerance = 50
+♻️ 全局优选 = url-test,全球节点,url=http://www.gstatic.com/generate_204,interval=300,tolerance=50
 
 # 业务组全部可以直接展开 全球节点 里的明细节点进行手动选择。
 🌐 国外网站 = select,♻️ 全局优选,全球节点,DIRECT

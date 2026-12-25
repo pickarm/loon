@@ -206,6 +206,29 @@ class NoResolveAndBundleOrderingTests(unittest.TestCase):
                 f"template missing {required_section}",
             )
 
+    def test_global_remote_filter_syntax_and_matching(self):
+        match = re.search(r'(?m)^全球节点 = NameRegex,FilterKey="([^"]+)"\s*$', rc.TEMPLATE)
+        self.assertIsNotNone(match, "全球节点 must use NameRegex,FilterKey=\"...\" without spaces")
+        pattern_str = match.group(1)
+        self.assertNotIn("\\", pattern_str, "FilterKey must not contain raw backslash escapes")
+        pattern = re.compile(pattern_str)
+        for valid_name in (
+            "🇭🇰 香港 01",
+            "🇺🇸 US-VLESS-Reality",
+            "日本东京-01",
+            "House-Node",
+            "SG-Auto",
+        ):
+            self.assertIsNotNone(pattern.search(valid_name), f"should keep node: {valid_name}")
+        for noise_name in (
+            "剩余流量：100GB",
+            "套餐到期：2026-12-31",
+            "官网：example.com",
+            "Expire: 2026",
+            "Traffic: 50GB",
+        ):
+            self.assertIsNone(pattern.search(noise_name), f"should filter noise node: {noise_name}")
+
     def test_build_bundles_splits_china_ip_merges_streaming_and_writes_stubs(self):
         with tempfile.TemporaryDirectory() as tmp:
             rule_dir = Path(tmp) / "rules"
