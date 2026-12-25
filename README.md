@@ -266,9 +266,24 @@ rules/
 - 关键域名有语义测试。
 - `AND / OR / NOT` 逻辑规则会原样保留；发现未知规则类型时构建直接失败，不再静默丢规则。
 - ChatGPT 的 Azure WebPubSub / Azure Front Door 动态后端规则有独立语义校验。
-- 渲染器强制发布配置只能存在 6 个可见策略组、1 个 `url-test` 和 1 个 `全球节点` Remote Filter，并禁止显式 `FINAL`；任何地区手动/地区时延策略或空国家 Filter 都会让构建失败。
+- 发布配置强制只能存在 6 个可见策略组、1 个 `url-test` 和 1 个 `全球节点` Remote Filter，并禁止显式 `FINAL`；任何地区手动/地区时延策略或空国家 Filter 都会让构建失败。
+- 构建阶段自动清洗 Loon 3.5.5+ 不兼容语法：跳过上游 `RULE-SET` 引用、将误标为 `IP-CIDR` 的 IPv6 网段自动纠正为 `IP-CIDR6`（并校验 CIDR 合法性）、为 `URL-REGEX` / `USER-AGENT` 值补齐双引号、规范化 `AND / OR / NOT` 逻辑规则内引号外多余空格；同时除 `China/ChinaIP.list` 外，其余规则集的 `IP-CIDR / IP-CIDR6 / IP-ASN` 均强制追加 `no-resolve`。
+- `Bundles/ChinaIP.list`（`🇨🇳 中国IP`）已从 `Bundles/Direct.list` 拆分出来，固定排在 `Bundles/Blacklist.list` 与 `Bundles/Fallback.list` 之后（位于 `personal/loon-geoip.list` 之前），避免在到达代理规则前触发本地 DNS 解析。
+- 流媒体规则统一合并为单个 `Bundles/Streaming.list`；旧地址 `Bundles/YouTube.list` 与 `Bundles/Netflix.list` 保留为占位文件（仅含 `DOMAIN,deprecated-merged-into-streaming.invalid`），防止存量设备在手动清理前遇到 HTTP 404。
 - 公共 bootstrap 配置的 `[Remote Proxy]` 必须保持为空且只能包含说明注释；CI 会拒绝任何真实订阅 URL，避免把私人节点写进仓库。
 - 发布配置必须携带“bootstrap only”安全提示，防止把整份远程配置当作日常更新资源。
+
+## Loon 3.5.5+ 规则兼容与安全迁移
+
+已有设备升级 Loon 3.5.5+ 后，**不要重新导入整份 `Loon-CN.conf`**，按以下方式原地更新即可保留私人节点订阅：
+
+1. 若当前规则模式下无法拉取远程规则，可先临时切到**全局代理**模式，再在 **配置 → 规则（远程规则）** 执行全部刷新。
+2. 在 `[Remote Rule]` 中移除已合并的 `Bundles/YouTube.list` 与 `Bundles/Netflix.list` 两条旧订阅（未移除前也不会 404，仅保留占位），仅保留 `Bundles/Streaming.list`。
+3. 在 `Bundles/Fallback.list` 之后、`personal/loon-geoip.list` 之前新增 `Bundles/ChinaIP.list`：
+
+```ini
+https://cdn.jsdelivr.net/gh/pickarm/loon@release/rules/Bundles/ChinaIP.list, policy=DIRECT, tag=🇨🇳 中国IP, enabled=true
+```
 
 ## 手工纠错
 

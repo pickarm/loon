@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import re
 import subprocess
@@ -19,9 +20,12 @@ RULE_DIR = ROOT / "rules"
 REPORT_DIR = ROOT / "build"
 CONFIG_PATH = ROOT / "sources" / "sources.json"
 PREVIOUS_REPORT = ROOT / ".previous-report.json"
-RULE_TYPES = {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "PROCESS-NAME", "PROCESS-PATH", "USER-AGENT", "URL-REGEX", "PROTOCOL", "DST-PORT", "DEST-PORT", "SRC-PORT", "SRC-IP", "RULE-SET"}
+RULE_TYPES = {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "PROCESS-NAME", "PROCESS-PATH", "USER-AGENT", "URL-REGEX", "PROTOCOL", "DST-PORT", "DEST-PORT", "SRC-PORT", "SRC-IP"}
 LOGICAL_RULE_TYPES = {"AND", "OR", "NOT"}
 DOMAIN_TYPES = {"DOMAIN", "DOMAIN-SUFFIX"}
+IP_RULE_TYPES = {"IP-CIDR", "IP-CIDR6", "IP-ASN"}
+QUOTED_RULE_TYPES = {"URL-REGEX", "USER-AGENT"}
+ALLOW_DNS_RESOLVE_RULESETS = frozenset({"China/ChinaIP.list"})
 FETCH_CACHE: dict[str, str] = {}
 NOT_FOUND: set[str] = set()
 
@@ -130,7 +134,77 @@ def clean_domain(value: str) -> str:
     return value.strip().strip(".\"").lower()
 
 
-def normalize_rule(line: str, fmt: str = "rule") -> str | None:
+def normalize_logical_expr(expr: str) -> str:
+    """Remove unquoted whitespace immediately adjacent to '(', ')', or ','."""
+    out: list[str] = []
+    in_quote = False
+    escaped = False
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if in_quote:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_quote = False
+            i += 1
+            continue
+        if ch == '"':
+            in_quote = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch in " \t":
+            # Drop spaces/tabs right after '(' or ',' or right before ')' or ','.
+            prev_char = out[-1] if out else ""
+            j = i
+            while j < n and expr[j] in " \t":
+                j += 1
+            next_char = expr[j] if j < n else ""
+            if prev_char in "(," or next_char in "),":
+                i = j
+                continue
+            out.extend(expr[i:j])
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def split_rule_parts(rest: str) -> list[str]:
+    """Split a rule body on ASCII commas outside double quotes."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_quote = False
+    escaped = False
+    for ch in rest:
+        if in_quote:
+            buf.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_quote = False
+            continue
+        if ch == '"':
+            in_quote = True
+            buf.append(ch)
+        elif ch == ",":
+            parts.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    parts.append("".join(buf).strip())
+    return parts
+
+
+def normalize_rule(line: str, fmt: str = "rule", force_no_resolve: bool = False) -> str | None:
     line = line.strip().lstrip("-").strip()
     if not line or line.startswith(("#", "//", ";", "payload:")):
         return None
@@ -141,7 +215,8 @@ def normalize_rule(line: str, fmt: str = "rule") -> str | None:
         value = clean_domain(line.split()[0])
         return f"DOMAIN-SUFFIX,{value}" if value and not value.startswith(("!", "@@", "||")) else None
 
-    line = line.strip("'\"")
+    if len(line) >= 2 and line[0] == line[-1] and line[0] in ("'", '"'):
+        line = line[1:-1]
     if "," not in line:
         return (
             f"DOMAIN-SUFFIX,{clean_domain(line)}"
@@ -152,10 +227,9 @@ def normalize_rule(line: str, fmt: str = "rule") -> str | None:
     raw_type, rest = line.split(",", 1)
     rtype = raw_type.strip().upper()
 
-    # Upstream full-config lists may contain a terminal FINAL rule. Remote
-    # rule bundles must never import that catch-all, and this project
-    # intentionally publishes no explicit FINAL.
-    if rtype == "FINAL":
+    # Upstream full-config lists may contain a terminal FINAL rule or nested
+    # Shadowrocket/Surge RULE-SET references that Loon remote lists ignore/reject.
+    if rtype in {"FINAL", "RULE-SET"}:
         return None
 
     if rtype in LOGICAL_RULE_TYPES:
@@ -174,30 +248,55 @@ def normalize_rule(line: str, fmt: str = "rule") -> str | None:
             raise ValueError(
                 f"unsupported nested rule type(s) {unsupported_nested}: {line}"
             )
-        return f"{rtype},{rest}"
+        return f"{rtype},{normalize_logical_expr(rest)}"
 
     if rtype not in RULE_TYPES:
         if re.fullmatch(r"[A-Z][A-Z0-9-]*", rtype):
             raise ValueError(f"unsupported rule type {rtype}: {line}")
         return None
 
-    parts = [p.strip() for p in line.split(",")]
+    parts = [rtype] + split_rule_parts(rest)
+    if len(parts) < 2:
+        return None
+    raw_value = parts[1]
+    if rtype in QUOTED_RULE_TYPES:
+        if len(raw_value) >= 2 and raw_value[0] == '"' and raw_value[-1] == '"':
+            raw_value = raw_value[1:-1]
+        if not raw_value:
+            return None
+        return f'{rtype},"{raw_value}"'
+
     value = (
-        clean_domain(parts[1])
+        clean_domain(raw_value)
         if rtype in DOMAIN_TYPES | {"DOMAIN-KEYWORD", "DOMAIN-WILDCARD"}
-        else parts[1]
+        else raw_value
     )
     if not value:
         return None
+    if rtype in {"IP-CIDR", "IP-CIDR6"}:
+        try:
+            net = ipaddress.ip_network(value, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"invalid {rtype} network: {line}") from exc
+        rtype = "IP-CIDR6" if net.version == 6 else "IP-CIDR"
+        if "/" not in value:
+            value = str(net)
     out = f"{rtype},{value}"
-    if rtype in {"IP-CIDR", "IP-CIDR6", "IP-ASN"} and any(
-        p.lower() == "no-resolve" for p in parts[2:]
+    if rtype in IP_RULE_TYPES and (
+        force_no_resolve or any(p.lower() == "no-resolve" for p in parts[2:])
     ):
         out += ",no-resolve"
     return out
 
 
-def read_source(cfg: dict, repo_key: str, candidates: list[str], fmt: str, required: bool):
+def read_source(
+    cfg: dict,
+    repo_key: str,
+    candidates: list[str],
+    fmt: str,
+    required: bool,
+    force_no_resolve: bool = False,
+):
     meta = cfg["upstreams"][repo_key]
     last_error = None
     for path in candidates:
@@ -220,7 +319,7 @@ def read_source(cfg: dict, repo_key: str, candidates: list[str], fmt: str, requi
         rules: set[str] = set()
         for line_no, line in enumerate(text.splitlines(), start=1):
             try:
-                rule = normalize_rule(line, fmt)
+                rule = normalize_rule(line, fmt, force_no_resolve=force_no_resolve)
             except ValueError as exc:
                 raise ValueError(f"{repo_key}:{path}:{line_no}: {exc}") from exc
             if rule:
@@ -232,7 +331,7 @@ def read_source(cfg: dict, repo_key: str, candidates: list[str], fmt: str, requi
     return set(), None, None
 
 
-def read_override(name: str) -> set[str]:
+def read_override(name: str, force_no_resolve: bool = False) -> set[str]:
     path = ROOT / "override" / name
     if not path.exists():
         return set()
@@ -243,7 +342,7 @@ def read_override(name: str) -> set[str]:
         start=1,
     ):
         try:
-            rule = normalize_rule(line)
+            rule = normalize_rule(line, force_no_resolve=force_no_resolve)
         except ValueError as exc:
             raise ValueError(f"override/{name}:{line_no}: {exc}") from exc
         if rule:
@@ -341,6 +440,7 @@ def main() -> int:
 
     for item in cfg["rulesets"]:
         rules, used = set(), []
+        force_no_resolve = item["path"] not in ALLOW_DNS_RESOLVE_RULESETS
         for src in item.get("sources", []):
             got, path, digest = read_source(
                 cfg,
@@ -348,6 +448,7 @@ def main() -> int:
                 src["paths"],
                 src.get("format", "rule"),
                 src.get("required", True),
+                force_no_resolve=force_no_resolve,
             )
             rules |= got
             if path:
@@ -358,9 +459,9 @@ def main() -> int:
         raw_built[item["path"]], used_sources[item["path"]], items_by_path[item["path"]] = rules, used, item
         print(f"[parse] {item['path']}: {len(rules)} rules", flush=True)
 
-    raw_built.setdefault("China/Direct.list", set()).update(read_override("direct.list"))
+    raw_built.setdefault("China/Direct.list", set()).update(read_override("direct.list", force_no_resolve=True))
     if "Ads/Reject.list" in raw_built:
-        raw_built["Ads/Reject.list"].update(read_override("reject.list"))
+        raw_built["Ads/Reject.list"].update(read_override("reject.list", force_no_resolve=True))
     protected_sets = {p: r for p, r in raw_built.items() if items_by_path.get(p, {}).get("cn_protect")}
     direct_exact, direct_suffix = build_protection(protected_sets)
 
@@ -377,7 +478,7 @@ def main() -> int:
                     kept.add(rule)
             rules, removed_counts[path] = kept, removed
         built[path] = rules
-    built.setdefault("Proxy/Global.list", set()).update(read_override("proxy.list"))
+    built.setdefault("Proxy/Global.list", set()).update(read_override("proxy.list", force_no_resolve=True))
 
     previous, previous_generated_at = {}, ""
     if PREVIOUS_REPORT.exists():

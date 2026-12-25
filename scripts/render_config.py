@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from pathlib import Path
@@ -84,18 +85,26 @@ FORBIDDEN_LEGACY_GROUPS = {
     "🎮 游戏平台",
 }
 
+CHINA_IP_RULESET_PATHS = frozenset({"China/ChinaIP.list"})
+DEPRECATED_BUNDLE_STUBS = (
+    ("Bundles/YouTube.list", "📹 油管视频", "Bundles/Streaming.list"),
+    ("Bundles/Netflix.list", "🎥 奈飞视频", "Bundles/Streaming.list"),
+)
+DEPRECATED_STUB_RULE = "DOMAIN,deprecated-merged-into-streaming.invalid"
+
 # Remote Rule is first-match-wins. Fine-grained rule bundles may share one
 # visible policy; UI groups remain compact while source rules stay auditable.
+# ChinaIP stays AFTER Blacklist/Fallback so bare CIDR matching never triggers
+# premature local DNS resolution for overseas domains.
 BUNDLE_SPECS = [
     {"policy": "🤖 AI平台", "path": "Bundles/AI.list", "tag": "🤖 AI平台"},
     {"policy": "📲 电报消息", "path": "Bundles/Telegram.list", "tag": "📲 电报消息"},
-    {"policy": "🎬 流媒体", "path": "Bundles/YouTube.list", "tag": "📹 油管视频"},
-    {"policy": "🎬 流媒体", "path": "Bundles/Netflix.list", "tag": "🎥 奈飞视频"},
     {"policy": "🎬 流媒体", "path": "Bundles/Streaming.list", "tag": "🎬 流媒体"},
     {"policy": "💳 金融平台", "path": "Bundles/Finance.list", "tag": "💳 金融平台"},
     {"policy": "DIRECT", "path": "Bundles/Direct.list", "tag": "🎯 全球直连"},
     {"policy": "🌐 国外网站", "path": "Bundles/Blacklist.list", "tag": "🧱 黑名单", "kind": "blacklist"},
     {"policy": "🌐 国外网站", "path": "Bundles/Fallback.list", "tag": "🐟 漏网之鱼", "kind": "fallback"},
+    {"policy": "DIRECT", "path": "Bundles/ChinaIP.list", "tag": "🇨🇳 中国IP", "kind": "china_ip"},
 ]
 
 RULE_TYPE_ORDER = {
@@ -115,7 +124,6 @@ RULE_TYPE_ORDER = {
     "IP-CIDR": 13,
     "IP-CIDR6": 14,
     "GEOIP": 15,
-    "RULE-SET": 16,
     "AND": 17,
     "OR": 18,
     "NOT": 19,
@@ -239,6 +247,8 @@ def validate_template_policy_groups() -> None:
             + " | ".join(active_remote_proxy_lines)
         )
 
+    validate_bundle_specs()
+
 
 def file_rules(path: Path) -> set[str]:
     rules: set[str] = set()
@@ -302,7 +312,63 @@ def rule_sort_key(rule: str) -> tuple[int, str]:
     return RULE_TYPE_ORDER.get(typ, 99), rule.lower()
 
 
+def validate_bundle_specs() -> None:
+    seen_keys: set[tuple[str, str | None]] = set()
+    for spec in BUNDLE_SPECS:
+        key = (spec["policy"], spec.get("kind"))
+        if key in seen_keys:
+            raise ValueError(f"duplicate bundle spec for {key!r}: {spec['path']}")
+        seen_keys.add(key)
+
+    paths = [spec["path"] for spec in BUNDLE_SPECS]
+    deprecated_paths = {stub_path for stub_path, _, _ in DEPRECATED_BUNDLE_STUBS}
+    still_present = sorted(deprecated_paths & set(paths))
+    if still_present:
+        raise ValueError("deprecated streaming bundles must not be subscribed: " + ", ".join(still_present))
+
+    if "Bundles/ChinaIP.list" not in paths:
+        raise ValueError("BUNDLE_SPECS must include Bundles/ChinaIP.list")
+    china_idx = paths.index("Bundles/ChinaIP.list")
+    for earlier in ("Bundles/Blacklist.list", "Bundles/Fallback.list"):
+        if earlier not in paths or china_idx <= paths.index(earlier):
+            raise ValueError(f"Bundles/ChinaIP.list must be placed after {earlier}")
+
+
+def validate_bundle_rules(spec: dict, rules: set[str]) -> None:
+    from build import normalize_logical_expr
+
+    is_china_ip = spec.get("kind") == "china_ip"
+    for rule in sorted(rules):
+        if "," not in rule:
+            raise ValueError(f"{spec['path']}: malformed rule {rule!r}")
+        raw_type, rest = rule.split(",", 1)
+        rtype = raw_type.upper()
+        if rtype == "RULE-SET":
+            raise ValueError(f"{spec['path']}: unsupported RULE-SET entry {rule!r}")
+        if rtype in {"URL-REGEX", "USER-AGENT"}:
+            if not (len(rest) >= 2 and rest[0] == '"' and rest[-1] == '"'):
+                raise ValueError(f"{spec['path']}: unquoted {rtype} rule {rule!r}")
+        elif rtype in {"AND", "OR", "NOT"}:
+            if rest != normalize_logical_expr(rest):
+                raise ValueError(f"{spec['path']}: unnormalized logical rule {rule!r}")
+        elif rtype in {"IP-CIDR", "IP-CIDR6"}:
+            parts = rest.split(",")
+            try:
+                net = ipaddress.ip_network(parts[0], strict=False)
+            except ValueError as exc:
+                raise ValueError(f"{spec['path']}: invalid {rtype} rule {rule!r}") from exc
+            expected_type = "IP-CIDR6" if net.version == 6 else "IP-CIDR"
+            if rtype != expected_type:
+                raise ValueError(f"{spec['path']}: {rtype} does not match IPv{net.version}: {rule!r}")
+            if not is_china_ip and not rule.endswith(",no-resolve"):
+                raise ValueError(f"{spec['path']}: IP rule missing no-resolve: {rule!r}")
+        elif rtype == "IP-ASN":
+            if not is_china_ip and not rule.endswith(",no-resolve"):
+                raise ValueError(f"{spec['path']}: IP-ASN rule missing no-resolve: {rule!r}")
+
+
 def build_bundles() -> list[dict]:
+    validate_bundle_specs()
     grouped: dict[str, set[str]] = {
         policy: set() for policy in ALLOWED_OUTPUT_POLICIES
     }
@@ -311,6 +377,8 @@ def build_bundles() -> list[dict]:
     }
     raw_blacklist: set[str] = set()
     blacklist_sources: list[str] = []
+    china_ip: set[str] = set()
+    china_ip_sources: list[str] = []
 
     for item in CFG["rulesets"]:
         src = RULE_DIR / item["path"]
@@ -321,12 +389,18 @@ def build_bundles() -> list[dict]:
             raw_blacklist.update(rules)
             blacklist_sources.append(item["path"])
             continue
+        if item["path"] in CHINA_IP_RULESET_PATHS:
+            china_ip.update(rules)
+            china_ip_sources.append(item["path"])
+            continue
         policy = output_policy(item)
         grouped.setdefault(policy, set()).update(rules)
         sources.setdefault(policy, []).append(item["path"])
 
     if not raw_blacklist:
         raise ValueError("blacklist source ruleset is missing or empty")
+    if not china_ip:
+        raise ValueError("ChinaIP source ruleset is missing or empty")
 
     # Multi-tenant CDN roots must not be forced to generic overseas routing.
     # Keep specific CDN hosts (DOMAIN or narrower DOMAIN-SUFFIX), keep the
@@ -350,9 +424,9 @@ def build_bundles() -> list[dict]:
     )
 
     # Blacklist is only the blocked-site residual: remove anything already
-    # handled by a visible service group or DIRECT. The generic fallback group
-    # intentionally does not exclude it, because many blocked sites live there.
-    claimed: set[str] = set(grouped.get("DIRECT", set()))
+    # handled by a visible service group or DIRECT (including ChinaIP). The generic
+    # fallback group intentionally does not exclude it, because many blocked sites live there.
+    claimed: set[str] = set(grouped.get("DIRECT", set())) | china_ip
     for policy in VISIBLE_SERVICE_POLICIES - {"🌐 国外网站"}:
         claimed.update(grouped.get(policy, set()))
     claimed_index = coverage_index(claimed)
@@ -387,12 +461,16 @@ def build_bundles() -> list[dict]:
         if kind == "blacklist":
             rules = blacklist
             source_paths = blacklist_sources
+        elif kind == "china_ip":
+            rules = china_ip
+            source_paths = china_ip_sources
         else:
             rules = grouped.get(policy, set())
             source_paths = sources.get(policy, [])
 
         if not rules:
             raise ValueError(f"bundle {spec['path']} for {spec['tag']} is empty")
+        validate_bundle_rules(spec, rules)
         out = RULE_DIR / spec["path"]
         out.parent.mkdir(parents=True, exist_ok=True)
         header = [
@@ -403,10 +481,26 @@ def build_bundles() -> list[dict]:
         ]
         if kind == "blacklist":
             header.append("# NOTE: blocked-site residual after removing DIRECT and named service groups")
+        elif kind == "china_ip":
+            header.append("# NOTE: evaluated after Blacklist/Fallback to avoid premature local DNS resolution")
         header += [f"# SOURCE-RULESET: {p}" for p in source_paths]
         body = "\n".join(sorted(rules, key=rule_sort_key))
         out.write_text("\n".join(header) + "\n" + body + "\n", encoding="utf-8")
         built_specs.append({**spec, "count": len(rules)})
+
+    # Keep lightweight stubs so existing Loon configs do not hit HTTP 404 before cleanup.
+    for stub_path, stub_tag, replacement in DEPRECATED_BUNDLE_STUBS:
+        out = RULE_DIR / stub_path
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            "\n".join([
+                "# Generated by pickarm/loon. DEPRECATED compatibility stub.",
+                f"# TAG: {stub_tag}",
+                f"# NOTE: Merged into {replacement}. Remove this legacy subscription when convenient.",
+                DEPRECATED_STUB_RULE,
+            ]) + "\n",
+            encoding="utf-8",
+        )
 
     return built_specs
 
