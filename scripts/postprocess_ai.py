@@ -25,13 +25,13 @@ RULE_TYPE_ORDER = {
     "URL-REGEX": 7,
     "PROTOCOL": 8,
     "DST-PORT": 9,
+    "DEST-PORT": 9,
     "SRC-PORT": 10,
     "SRC-IP": 11,
     "IP-ASN": 12,
     "IP-CIDR": 13,
     "IP-CIDR6": 14,
     "GEOIP": 15,
-    "RULE-SET": 16,
     "AND": 17,
     "OR": 18,
     "NOT": 19,
@@ -44,6 +44,26 @@ def active_rules(path: Path) -> set[str]:
         for line in path.read_text(encoding="utf-8", errors="ignore").splitlines()
         if line.strip() and not line.lstrip().startswith(("#", "//", ";"))
     }
+
+
+def normalized_override_rules(path: Path) -> set[str]:
+    from build import normalize_rule
+
+    rules: set[str] = set()
+    for line_no, line in enumerate(
+        path.read_text(encoding="utf-8", errors="ignore").splitlines(),
+        start=1,
+    ):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "//", ";")):
+            continue
+        try:
+            rule = normalize_rule(stripped, force_no_resolve=True)
+        except ValueError as exc:
+            raise ValueError(f"{path}:{line_no}: {exc}") from exc
+        if rule:
+            rules.add(rule)
+    return rules
 
 
 def sort_key(rule: str) -> tuple[int, str]:
@@ -95,9 +115,9 @@ def update_report(changes: dict[str, int]) -> None:
 
 
 def main() -> None:
-    openai_extra = active_rules(OPENAI_OVERRIDE)
-    gemini_extra = active_rules(GEMINI_OVERRIDE)
-    muse_extra = active_rules(MUSE_OVERRIDE)
+    openai_extra = normalized_override_rules(OPENAI_OVERRIDE)
+    gemini_extra = normalized_override_rules(GEMINI_OVERRIDE)
+    muse_extra = normalized_override_rules(MUSE_OVERRIDE)
     if not openai_extra or not gemini_extra or not muse_extra:
         raise RuntimeError("AI/Gemini/Muse overrides must not be empty")
 
@@ -125,6 +145,11 @@ def main() -> None:
     update_report(changes)
 
     ai_bundle = active_rules(AI_BUNDLE)
+    from render_config import validate_bundle_rules
+    validate_bundle_rules(
+        {"policy": "🤖 AI平台", "path": "Bundles/AI.list", "tag": "🤖 AI平台"},
+        ai_bundle,
+    )
     missing = sorted((openai_extra | gemini_extra | muse_extra) - ai_bundle)
     if missing:
         raise RuntimeError("AI bundle missing overrides: " + ", ".join(missing))
@@ -135,8 +160,8 @@ def main() -> None:
         "DOMAIN,cdn.workos.com",
         "DOMAIN-SUFFIX,oaistatsig.com",
         "DOMAIN,ios.chat.openai.com",
-        "AND,((DOMAIN-KEYWORD, chatgpt-async-webps-prod-), (DOMAIN-SUFFIX, webpubsub.azure.com))",
-        "AND,((DOMAIN-KEYWORD, openaicom-api-), (DOMAIN-SUFFIX, azurefd.net))",
+        "AND,((DOMAIN-KEYWORD,chatgpt-async-webps-prod-),(DOMAIN-SUFFIX,webpubsub.azure.com))",
+        "AND,((DOMAIN-KEYWORD,openaicom-api-),(DOMAIN-SUFFIX,azurefd.net))",
     }
     # ios.chat.openai.com is covered by DOMAIN-SUFFIX,openai.com.
     semantic_missing = []

@@ -32,11 +32,11 @@ https://raw.githubusercontent.com/pickarm/acl4ssr-substore-override/main/persona
 
 | 版本 | 首次安装场景 | 配置地址 |
 |---|---|---|
-| 🇨🇳 **Loon-CN.conf** | 中国大陆，默认推荐 | `https://cdn.jsdelivr.net/gh/pickarm/loon@release/config/Loon-CN.conf` |
-| 🌐 **Loon.conf** | GitHub Raw 可直连 | `https://raw.githubusercontent.com/pickarm/loon/release/config/Loon.conf` |
-| 🚀 **Loon-Proxy.conf** | GitHub Raw 不稳定时 | `https://githubproxy.cc/https://raw.githubusercontent.com/pickarm/loon/release/config/Loon-Proxy.conf` |
+| 🌐 **Loon.conf** | 推荐，直连 GitHub Raw（无 CDN 缓存） | `https://raw.githubusercontent.com/pickarm/loon/release/config/Loon.conf` |
+| 🇨🇳 **Loon-CN.conf** | 兼容旧链接（已切换为直连 GitHub Raw，无缓存） | `https://raw.githubusercontent.com/pickarm/loon/release/config/Loon-CN.conf` |
+| 🚀 **Loon-Proxy.conf** | 兼容旧链接（已切换为直连 GitHub Raw，无缓存） | `https://raw.githubusercontent.com/pickarm/loon/release/config/Loon-Proxy.conf` |
 
-`Loon-CN.conf` 会同时把规则、Sub-Store parser 等 GitHub Raw 依赖改写为 jsDelivr。
+三个发布配置均已移除 jsDelivr 与第三方镜像缓存，全部规则及 Sub-Store parser 统一直连 `raw.githubusercontent.com`。
 
 > 公共模板永远不会保存私人订阅 URL、MITM CA、证书或密码。首次导入后，请在 Loon 本地添加自己的节点订阅。
 
@@ -205,7 +205,7 @@ CI 运行 `tests/test_shared_cdn_guard.py`，并在生成阶段检查通用 CDN 
 
 **不会把整个 `google.com`、`googleapis.com`、`gstatic.com`、`youtube.com` 改成 AI 策略**，避免影响其他 Google 服务。反过来，共用精确主机如 `www.gstatic.com` 和 `fonts.googleapis.com` 在这些域名上的**其他应用流量**也会被导入 AI，这属于按域名分流的边界，无法只根据域名识别来源是否是 Gemini App。
 
-**升级方式：只刷新 Loon 的「🤖 AI平台」Remote Rule**（若 jsDelivr 分支缓存未更新，可把这一条规则地址换成 Raw 形式）。**不要重新导入整份 `Loon-CN.conf`**，否则可能再次覆盖私人节点订阅。Loon 日志若显示更早的本地规则/插件命中，需单独排查优先级。
+**升级方式：只刷新 Loon 的「🤖 AI平台」Remote Rule**（建议已迁移为直连 GitHub Raw 地址以避免缓存延迟）。**不要重新导入整份 `Loon-CN.conf`**，否则可能再次覆盖私人节点订阅。Loon 日志若显示更早的本地规则/插件命中，需单独排查优先级。
 
 ## iOS Muse 分流补充
 
@@ -266,9 +266,26 @@ rules/
 - 关键域名有语义测试。
 - `AND / OR / NOT` 逻辑规则会原样保留；发现未知规则类型时构建直接失败，不再静默丢规则。
 - ChatGPT 的 Azure WebPubSub / Azure Front Door 动态后端规则有独立语义校验。
-- 渲染器强制发布配置只能存在 6 个可见策略组、1 个 `url-test` 和 1 个 `全球节点` Remote Filter，并禁止显式 `FINAL`；任何地区手动/地区时延策略或空国家 Filter 都会让构建失败。
+- 发布配置强制只能存在 6 个可见策略组、1 个 `url-test` 和 1 个 `全球节点` Remote Filter，并禁止显式 `FINAL`；任何地区手动/地区时延策略或空国家 Filter 都会让构建失败。
+- 构建阶段自动清洗 Loon 3.5.5+ 不兼容语法：跳过上游 `RULE-SET` 引用、将误标为 `IP-CIDR` 的 IPv6 网段自动纠正为 `IP-CIDR6` 并规整为标准网络地址（去除主机位，`strict=True` 校验）、校验 `IP-ASN` 必须为纯数字、仅在 `URL-REGEX` / `USER-AGENT` 值包含英文逗号或首尾空白时包裹双引号（避免无谓加引号）、规范化 `AND / OR / NOT` 逻辑规则内引号外多余空格；同时除 `China/ChinaIP.list` 外，其余规则集的 `IP-CIDR / IP-CIDR6 / IP-ASN` 均强制追加 `no-resolve`。
+- 个人规则按“精确优先于宽泛”排序（`reject → direct → ai → telegram → finance → media → proxy → auto`），防止通用 `个人代理` 规则抢走精细分组流量；所有发布配置已彻底移除 jsDelivr 与第三方镜像缓存，统一直连 `raw.githubusercontent.com`。
+- `Bundles/ChinaIP.list`（`🇨🇳 中国IP`）已从 `Bundles/Direct.list` 拆分出来，固定排在 `Bundles/Blacklist.list` 与 `Bundles/Fallback.list` 之后（位于 `personal/loon-geoip.list` 之前），避免在到达代理规则前触发本地 DNS 解析。
+- 流媒体规则统一合并为单个 `Bundles/Streaming.list`；旧地址 `Bundles/YouTube.list` 与 `Bundles/Netflix.list` 保留为占位文件（仅含 `DOMAIN,deprecated-merged-into-streaming.invalid`），防止存量设备在手动清理前遇到 HTTP 404。
 - 公共 bootstrap 配置的 `[Remote Proxy]` 必须保持为空且只能包含说明注释；CI 会拒绝任何真实订阅 URL，避免把私人节点写进仓库。
 - 发布配置必须携带“bootstrap only”安全提示，防止把整份远程配置当作日常更新资源。
+
+## Loon 3.5.5+ 规则兼容与安全迁移
+
+已有设备升级 Loon 3.5.5+ 后，**不要重新导入整份 `Loon-CN.conf`**，按以下方式原地更新即可保留私人节点订阅：
+
+1. 将 `[Remote Rule]` 中原有的 `cdn.jsdelivr.net` 或 `githubproxy.cc` 地址统一替换为直连 GitHub Raw（`https://raw.githubusercontent.com/pickarm/loon/release/rules/Bundles/...`），彻底规避 CDN 缓存；个人规则按精确优先排序（`reject → direct → ai → telegram → finance → media → proxy → auto`）。
+2. 若当前规则模式下无法拉取远程规则，可先临时切到**全局代理**模式，再在 **配置 → 规则（远程规则）** 执行全部刷新。
+3. 在 `[Remote Rule]` 中移除已合并的 `Bundles/YouTube.list` 与 `Bundles/Netflix.list` 两条旧订阅（未移除前也不会 404，仅保留占位），仅保留 `Bundles/Streaming.list`。
+4. 在 `Bundles/Fallback.list` 之后、`personal/loon-geoip.list` 之前新增 `Bundles/ChinaIP.list`：
+
+```ini
+https://raw.githubusercontent.com/pickarm/loon/release/rules/Bundles/ChinaIP.list, policy=DIRECT, tag=🇨🇳 中国IP, enabled=true
+```
 
 ## 手工纠错
 

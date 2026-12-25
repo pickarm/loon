@@ -23,7 +23,7 @@ class SharedCdnGuardTests(unittest.TestCase):
             "DOMAIN,servd-anthropic-website.b-cdn.net",
             "DOMAIN-SUFFIX,abematv.akamaized.net",
             "DOMAIN-SUFFIX,openai.com",
-            "AND,((DOMAIN-KEYWORD, openaicom-api-), (DOMAIN-SUFFIX, azurefd.net))",
+            "AND,((DOMAIN-KEYWORD,openaicom-api-),(DOMAIN-SUFFIX,azurefd.net))",
         ):
             self.assertFalse(rc.blanket_shared_cdn_rule(rule), rule)
             self.assertTrue(rc.keep_generic_proxy_rule(rule, set()), rule)
