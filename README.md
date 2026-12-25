@@ -40,27 +40,27 @@ https://raw.githubusercontent.com/pickarm/acl4ssr-substore-override/main/persona
 
 > 公共模板永远不会保存私人订阅 URL、MITM CA、证书或密码。首次导入后，请在 Loon 本地添加自己的节点订阅。
 
-## 🔒 安全更新：不再覆盖私人节点
+## 🔒 安全更新：不再覆盖本地规则与私人节点
 
-Loon 把节点订阅放在主配置的 `[Remote Proxy]` 中。公共仓库不能保存你的私人订阅 URL，因此如果以后再次用 GitHub 的 bootstrap 地址刷新/替换**整份主配置**，公共模板中的空 `[Remote Proxy]` 就可能覆盖你本地已经添加的订阅。
+公共模板与发布配置已**刻意省略** `[Proxy]`、`[Remote Proxy]`、`[Rule]`、`[Host]`、`[Rewrite]`、`[Script]`、`[Mitm]` 等全部本地/私人段落（仅保留 `[General]`、`[Remote Filter]`、`[Proxy Group]`、`[Remote Rule]`、`[Plugin]` 这 5 个公共骨架段落），避免你在 Loon 中执行非全覆盖更新时，把本地规则、私人节点订阅或 MitM 证书覆盖为空。
 
 以后按两层使用：
 
 ```text
-本地主配置（长期保留）
-├── [Remote Proxy]     ← 你的私人节点订阅
-├── [Remote Filter]    ← 全球节点
-├── [Proxy Group]      ← 6 个策略组
-└── [General]          ← UDP / DNS 等设置
+本地私人区（公共配置完全不触碰，切记关闭“全覆盖更新”）
+├── [Proxy] / [Remote Proxy] ← 你的节点与私人订阅
+├── [Rule]                   ← 你的本地规则（长期规则更建议放 Rule Desk 网页或独立本地插件）
+└── [Host] / [Rewrite] / [Script] / [Mitm] ← 你的本地重写与证书
 
-远程资源（持续更新）
-├── [Remote Rule]      ← 本仓库 release/rules/*
-└── [Plugin]           ← 各插件自己的远程资源
+公共骨架与远程资源
+├── [General] / [Remote Filter] / [Proxy Group]
+├── [Remote Rule]            ← 直连 GitHub Raw 的 release/rules/*
+└── [Plugin]                 ← 各插件自己的远程资源
 ```
 
-**日常更新时只刷新：节点订阅、Remote Rule、Plugin。不要再刷新/替换整份 GitHub bootstrap 配置。**
+**日常更新时只刷新：节点订阅、Remote Rule、Plugin；如确需更新公共配置，切勿勾选 Loon 的“全覆盖更新”（整文件替换仍会清空未包含的本地内容）。**
 
-规则内容本来就是通过 `[Remote Rule]` 引用 `release/rules/*`，所以仓库每日更新规则时，不需要替换主配置，也不会碰你的 `[Remote Proxy]`。
+规则内容本来就是通过 `[Remote Rule]` 引用 `release/rules/*`，所以仓库每日更新规则时，不需要替换主配置。长期个人规则建议写入跨设备个人规则网页（Rule Desk）或独立本地插件，即使重装或误开全覆盖也不会丢失。
 
 如果以后本仓库修改的是 `[General]`、`[Proxy Group]` 这类“主配置结构”，README 会明确标成需要手动迁移/重建；这种结构升级不会伪装成普通规则更新。
 
@@ -271,7 +271,7 @@ rules/
 - 个人规则按“精确优先于宽泛”排序（`reject → direct → ai → telegram → finance → media → proxy → auto`），防止通用 `个人代理` 规则抢走精细分组流量；所有发布配置已彻底移除 jsDelivr 与第三方镜像缓存，统一直连 `raw.githubusercontent.com`。
 - `Bundles/ChinaIP.list`（`🇨🇳 中国IP`）已从 `Bundles/Direct.list` 拆分出来，固定排在 `Bundles/Blacklist.list` 与 `Bundles/Fallback.list` 之后（位于 `personal/loon-geoip.list` 之前），避免在到达代理规则前触发本地 DNS 解析。
 - 流媒体规则统一合并为单个 `Bundles/Streaming.list`；旧地址 `Bundles/YouTube.list` 与 `Bundles/Netflix.list` 保留为占位文件（仅含 `DOMAIN,deprecated-merged-into-streaming.invalid`），防止存量设备在手动清理前遇到 HTTP 404。
-- 公共 bootstrap 配置的 `[Remote Proxy]` 必须保持为空且只能包含说明注释；CI 会拒绝任何真实订阅 URL，避免把私人节点写进仓库。
+- 公共配置模板与发布配置必须省略 `[Proxy]`、`[Remote Proxy]`、`[Rule]`、`[Host]`、`[Rewrite]`、`[Script]`、`[Mitm]` 等全部本地/私人段落（仅保留 `[General]`、`[Remote Filter]`、`[Proxy Group]`、`[Remote Rule]`、`[Plugin]`）；CI 会拒绝任何重新引入上述本地段落或真实订阅 URL 的提交。
 - 发布配置必须携带“bootstrap only”安全提示，防止把整份远程配置当作日常更新资源。
 
 ## Loon 3.5.5+ 规则兼容与安全迁移

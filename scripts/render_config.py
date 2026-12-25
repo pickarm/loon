@@ -86,6 +86,16 @@ FORBIDDEN_LEGACY_GROUPS = {
     "🎮 游戏平台",
 }
 
+FORBIDDEN_LOCAL_SECTIONS = (
+    "[Proxy]",
+    "[Remote Proxy]",
+    "[Rule]",
+    "[Host]",
+    "[Rewrite]",
+    "[Script]",
+    "[Mitm]",
+)
+
 CHINA_IP_RULESET_PATHS = frozenset({"China/ChinaIP.list"})
 DEPRECATED_BUNDLE_STUBS = (
     ("Bundles/YouTube.list", "📹 油管视频", "Bundles/Streaming.list"),
@@ -170,7 +180,7 @@ def validate_template_policy_groups() -> None:
         "💳 金融平台",
     ]
 
-    group_block_match = re.search(r"(?s)\[Proxy Group\]\n(.*?)\n\[Rule\]", TEMPLATE)
+    group_block_match = re.search(r"(?ms)^\[Proxy Group\]\s*$\n(.*?)(?=^\[|\Z)", TEMPLATE)
     if not group_block_match:
         raise ValueError("Loon template is missing Proxy Group block")
     group_block = group_block_match.group(1)
@@ -210,7 +220,7 @@ def validate_template_policy_groups() -> None:
             + ", ".join(present_forbidden)
         )
 
-    filter_block_match = re.search(r"(?s)\[Remote Filter\]\n(.*?)\n\[Proxy Group\]", TEMPLATE)
+    filter_block_match = re.search(r"(?ms)^\[Remote Filter\]\s*$\n(.*?)(?=^\[|\Z)", TEMPLATE)
     if not filter_block_match:
         raise ValueError("Loon template is missing Remote Filter block")
     filter_lines = re.findall(r"(?m)^([^#\n=]+?)\s*=\s*NameRegex,", filter_block_match.group(1))
@@ -235,21 +245,18 @@ def validate_template_policy_groups() -> None:
     if "bootstrap config" not in TEMPLATE or "DO NOT refresh/replace this whole" not in TEMPLATE:
         raise ValueError("published full config must carry the bootstrap-only safety warning")
 
-    remote_proxy_match = re.search(r"(?ms)^\[Remote Proxy\]\s*$\n(.*?)^\[Remote Filter\]\s*$", TEMPLATE)
-    if not remote_proxy_match:
-        raise ValueError("Loon template is missing Remote Proxy block")
-    active_remote_proxy_lines = [
-        line.strip()
-        for line in remote_proxy_match.group(1).splitlines()
-        if line.strip() and not line.lstrip().startswith(("#", ";", "//"))
+    present_local_sections = [
+        section
+        for section in FORBIDDEN_LOCAL_SECTIONS
+        if re.search(rf"(?m)^{re.escape(section)}\s*$", TEMPLATE)
     ]
-    if active_remote_proxy_lines:
+    if present_local_sections:
         raise ValueError(
-            "public bootstrap config must never contain a real Remote Proxy subscription: "
-            + " | ".join(active_remote_proxy_lines)
+            "public config template must omit local/private sections to avoid overwriting user data on update: "
+            + ", ".join(present_local_sections)
         )
 
-    remote_rule_match = re.search(r"(?ms)^\[Remote Rule\]\s*$\n(.*?)^\[Host\]\s*$", TEMPLATE)
+    remote_rule_match = re.search(r"(?ms)^\[Remote Rule\]\s*$\n(.*?)(?=^\[|\Z)", TEMPLATE)
     if not remote_rule_match:
         raise ValueError("Loon template is missing Remote Rule block")
     remote_rule_block = remote_rule_match.group(1)
@@ -422,32 +429,6 @@ def validate_bundle_rules(spec: dict, rules: set[str]) -> None:
 
 
 def build_bundles() -> list[dict]:
-    remote_rule_match = re.search(r"(?ms)^\[Remote Rule\]\s*$\n(.*?)^\[Host\]\s*$", TEMPLATE)
-    if not remote_rule_match:
-        raise ValueError("Loon template is missing Remote Rule block")
-    remote_rule_block = remote_rule_match.group(1)
-    personal_order = [
-        "/personal/loon/reject.list",
-        "/personal/loon/direct.list",
-        "/personal/loon/ai.list",
-        "/personal/loon/telegram.list",
-        "/personal/loon/finance.list",
-        "/personal/loon/media.list",
-    ]
-    generic_markers = ["/personal/loon/proxy.list", "/personal/loon/auto.list"]
-    positions: dict[str, int] = {}
-    for marker in personal_order + generic_markers:
-        pos = remote_rule_block.find(marker)
-        if pos < 0:
-            raise ValueError(f"Loon template Remote Rule missing personal list {marker}")
-        positions[marker] = pos
-    earliest_generic = min(positions[m] for m in generic_markers)
-    for marker in personal_order:
-        if positions[marker] >= earliest_generic:
-            raise ValueError(
-                f"personal rule {marker} must appear before generic proxy/auto rules"
-            )
-
     validate_bundle_specs()
     grouped: dict[str, set[str]] = {
         policy: set() for policy in ALLOWED_OUTPUT_POLICIES
@@ -640,6 +621,11 @@ def main() -> None:
             if "cdn.jsdelivr.net" in stripped or "githubproxy.cc" in stripped:
                 raise ValueError(
                     f"{filename}:{line_no}: cached CDN/mirror URL is forbidden: {stripped}"
+                )
+        for section in FORBIDDEN_LOCAL_SECTIONS:
+            if re.search(rf"(?m)^{re.escape(section)}\s*$", text):
+                raise ValueError(
+                    f"{filename}: forbidden local/private section header present: {section}"
                 )
         (out_dir / filename).write_text(text, encoding="utf-8")
 

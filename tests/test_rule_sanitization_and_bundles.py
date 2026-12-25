@@ -1,4 +1,5 @@
 """Regression tests for Loon 3.5.5 rule sanitization, no-resolve, ChinaIP ordering, and Streaming deduplication."""
+import re
 import sys
 import tempfile
 import unittest
@@ -171,7 +172,9 @@ class NoResolveAndBundleOrderingTests(unittest.TestCase):
 
     def test_template_personal_rule_order_and_validation(self):
         rc.validate_template_policy_groups()
-        block = rc.TEMPLATE.split("[Remote Rule]", 1)[1].split("[Host]", 1)[0]
+        match = re.search(r"(?ms)^\[Remote Rule\]\s*$\n(.*?)(?=^\[|\Z)", rc.TEMPLATE)
+        self.assertIsNotNone(match)
+        block = match.group(1)
         markers = [
             "/personal/loon/reject.list",
             "/personal/loon/direct.list",
@@ -184,6 +187,24 @@ class NoResolveAndBundleOrderingTests(unittest.TestCase):
         ]
         positions = [block.index(m) for m in markers]
         self.assertEqual(positions, sorted(positions))
+
+    def test_template_omits_local_sections_to_prevent_overwrite(self):
+        for section in rc.FORBIDDEN_LOCAL_SECTIONS:
+            self.assertIsNone(
+                re.search(rf"(?m)^{re.escape(section)}\s*$", rc.TEMPLATE),
+                f"template must omit {section}",
+            )
+        for required_section in (
+            "[General]",
+            "[Remote Filter]",
+            "[Proxy Group]",
+            "[Remote Rule]",
+            "[Plugin]",
+        ):
+            self.assertIsNotNone(
+                re.search(rf"(?m)^{re.escape(required_section)}\s*$", rc.TEMPLATE),
+                f"template missing {required_section}",
+            )
 
     def test_build_bundles_splits_china_ip_merges_streaming_and_writes_stubs(self):
         with tempfile.TemporaryDirectory() as tmp:

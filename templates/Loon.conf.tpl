@@ -1,9 +1,10 @@
 # pickarm/loon bootstrap config
 # Variant: {{CONFIG_VARIANT}}
 # IMPORTANT: this full config is for initial setup / rebuilding a profile only.
-# After adding a private [Remote Proxy] subscription, DO NOT refresh/replace this whole
-# remote config from GitHub: a full-config refresh can replace the local [Remote Proxy]
-# section and remove your private node subscription.
+# After adding a private node subscription or local rules, DO NOT refresh/replace this whole
+# remote config with "full overwrite" enabled from GitHub.
+# Local/private sections ([Proxy], [Remote Proxy], [Rule], [Host], [Rewrite], [Script], [Mitm])
+# are intentionally omitted here so non-overwrite updates will not wipe your local rules, nodes, or MitM CA.
 # Ongoing updates should refresh node subscriptions, Remote Rule resources and plugins.
 # Rules are generated from multiple upstream projects. Do not put private subscription URLs or MITM certificates in this public template.
 
@@ -13,7 +14,9 @@ ipv6-vif = off
 dns-server = system
 sni-sniffing = true
 # Allow application UDP to be relayed by proxy nodes. For VLESS + TCP + REALITY
-# subscriptions, set udp=true so UDP is carried inside the VLESS TCP tunnel.
+# subscriptions, set udp=true,block-quic=false so UDP/QUIC/STUN is carried inside the VLESS TCP tunnel.
+# Example (add in your local Loon subscription, do NOT commit private URLs here):
+# sub = https://example.com/your-subscription,udp=true,block-quic=false,skip-cert-verify=false,enabled=true
 allow-udp-proxy = true
 dns-reject-mode = LoopbackIP
 domain-reject-mode = DNS
@@ -32,16 +35,6 @@ resource-parser = https://raw.githubusercontent.com/sub-store-org/Sub-Store/rele
 skip-proxy = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,localhost,*.local
 bypass-tun = 10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.0.0.0/24,192.0.2.0/24,192.88.99.0/24,192.168.0.0/16,198.51.100.0/24,203.0.113.0/24,224.0.0.0/4,255.255.255.255/32
 
-[Proxy]
-
-[Remote Proxy]
-# 私人区：首次导入后在 Loon 本地添加自己的节点订阅。
-# 不要通过“更新整份远程配置”来更新本仓库，否则这一段会被公共模板覆盖为空。
-# 日常只更新节点订阅 / Remote Rule / Plugin 资源。
-# 本配置按 VLESS/TCP/REALITY 的 UDP-over-VLESS 使用方式设计：
-# udp=true 会覆盖订阅节点默认的 UDP=false；block-quic=false 允许 QUIC、STUN、语音等 UDP 进入 VLESS 隧道。
-# 示例（不要直接使用）：sub = https://example.com/your-subscription,udp=true,block-quic=false,skip-cert-verify=false,enabled=true
-
 [Remote Filter]
 # 发布配置只保留一个全局节点筛选。国家目录保留在仓库数据中，不渲染为空地区对象。
 全球节点 = NameRegex, FilterKey = "^(?=.*(.))(?!.*((?i)群|邀请|返利|官网|客服|网址|订阅|流量|到期|机场|过期|已用|通知|国内|频道|教程|更新|作者|邮箱|(\b(USE|USED|TOTAL|EXPIRE|EMAIL|Panel|Channel|Author|Traffic)(\d+)?\b))).*$"
@@ -57,9 +50,6 @@ bypass-tun = 10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,1
 🎬 流媒体 = select,♻️ 全局优选,全球节点,DIRECT
 💳 金融平台 = select,♻️ 全局优选,全球节点,DIRECT
 
-[Rule]
-# Personal and ordinary remote rules are evaluated before the GeoIP fallback below.
-
 [Remote Rule]
 # Shared personal rules (fine-grained policies before generic proxy/auto). Keep these before the ordinary subscriptions.
 https://raw.githubusercontent.com/pickarm/acl4ssr-substore-override/main/personal/loon/reject.list, policy=REJECT, tag=个人拦截, enabled=true
@@ -72,12 +62,6 @@ https://raw.githubusercontent.com/pickarm/acl4ssr-substore-override/main/persona
 https://raw.githubusercontent.com/pickarm/acl4ssr-substore-override/main/personal/loon/auto.list, policy=♻️ 全局优选, tag=个人优选, enabled=true
 {{REMOTE_RULES}}
 https://raw.githubusercontent.com/pickarm/acl4ssr-substore-override/main/personal/loon-geoip.list, policy=DIRECT, tag=国内IP兜底, enabled=true
-
-[Host]
-
-[Rewrite]
-
-[Script]
 
 [Plugin]
 # 插件生态沿用可莉；插件与规则策略相互独立，可在 Loon 中自行启停。
@@ -93,8 +77,4 @@ https://kelee.one/Tool/Loon/Lpx/TestFlightRegionUnlock.lpx, policy=DIRECT, enabl
 https://kelee.one/Tool/Loon/Lpx/BoxJs.lpx, policy=🌐 国外网站, enabled=true
 https://kelee.one/Tool/Loon/Lpx/Sub-Store.lpx, policy=🌐 国外网站, enabled=true
 https://kelee.one/Tool/Loon/Lpx/Script-Hub.lpx, policy=🌐 国外网站, enabled=true
-
-[Mitm]
-# 公共模板故意不包含 CA、密码或私人证书。
-skip-server-cert-verify = false
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,8 +236,8 @@ def main() -> None:
         raise RuntimeError("Bundles/AI.list missing required Muse rules")
 
     template = (ROOT / "templates" / "Loon.conf.tpl").read_text(encoding="utf-8")
-    remote_rules = template.split("[Remote Rule]", 1)[1].split("[Host]", 1)[0]
-    if remote_rules.find("{{REMOTE_RULES}}") < 0:
+    remote_rule_match = re.search(r"(?ms)^\[Remote Rule\]\s*$\n(.*?)(?=^\[|\Z)", template)
+    if not remote_rule_match or "{{REMOTE_RULES}}" not in remote_rule_match.group(1):
         raise RuntimeError("Loon template must publish generated Remote Rules")
     from render_config import BUNDLE_SPECS
     policies = [spec["policy"] for spec in BUNDLE_SPECS]
